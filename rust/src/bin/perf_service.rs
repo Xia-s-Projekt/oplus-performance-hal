@@ -18,6 +18,8 @@
 
 #[path = "../wire.rs"]
 mod wire;
+#[path = "../perf_profile.rs"]
+mod perf_profile;
 #[path = "../hal.rs"]
 mod hal;
 

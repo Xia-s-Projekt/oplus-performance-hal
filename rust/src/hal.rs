@@ -25,10 +25,19 @@ use perf_service::core;
 use perf_service::nodeconv;
 use perf_service::nodes::{self, Op, Plan};
 use perf_service::parcelables::{empty_req, ProcMemStatRet};
+use perf_service::perf_v4;
 
 pub const LOG_TAG: &str = "OplusPerfHAL";
 
 pub const DESCRIPTOR: &str = "vendor.oplus.hardware.performance.IPerformance";
+
+// The five methods appended in v2/v3/v4. Codes 1..169 are the frozen base;
+// these are only legal when the filesystem-resolved profile is v4.
+pub const TXN_SET_WAKE_SEED_THREAD: TransactionCode = 170;
+pub const TXN_GET_WAKE_THREADS_AFFINITY_ORDERED: TransactionCode = 171;
+pub const TXN_SET_EXT_SCHED_PROP: TransactionCode = 172;
+pub const TXN_READ_MM_PARAMETERS: TransactionCode = 173;
+pub const TXN_WRITE_MM_PARAMETERS: TransactionCode = 174;
 pub const INTERFACE_HASH: &str = "a1051705ca91eedbba19076e9adacaae43014172";
 pub const INTERFACE_VERSION: i32 = 1;
 
@@ -53,6 +62,8 @@ enum Args {
     IntStrStr(i32, String, String),
     StrIntArray(String, Vec<i32>),
     IntArrayInt(Vec<i32>, i32),
+    /// v4 code 170: (String, boolean, boolean).
+    StrBools(String, bool, bool),
 }
 
 fn read_args(code: u32, in_parcel: *const AParcel) -> Result<Args, BinderStatus> {
@@ -153,6 +164,22 @@ fn read_args(code: u32, in_parcel: *const AParcel) -> Result<Args, BinderStatus>
             Args::Str(read_string(in_parcel)?)
         }
 
+        // --- v4 appended methods (codes 170-174) -----------------------------
+        // 170: setWakeSeedThread(String, boolean, boolean)
+        170 => Args::StrBools(
+            read_string(in_parcel)?,
+            read_bool(in_parcel)?,
+            read_bool(in_parcel)?,
+        ),
+        // 171: getWakeThreadsAffinityOrdered(String, int) -> StrInt shape
+        171 => Args::StrInt(read_string(in_parcel)?, read_i32(in_parcel)?),
+        // 172: setExtSchedProp(String, String) -> TwoStr shape
+        172 => Args::TwoStr(read_string(in_parcel)?, read_string(in_parcel)?),
+        // 173: readMMParameters(MmWatermarkScale) -> int on the wire
+        173 => Args::Int(read_i32(in_parcel)?),
+        // 174: writeMMParameters(MmWatermarkScale, String)
+        174 => Args::IntStr(read_i32(in_parcel)?, read_string(in_parcel)?),
+
         // --- no in-parameters: the remaining 93 methods ----------------------
         _ => Args::None,
     };
@@ -192,13 +219,26 @@ fn dispatch(
     in_parcel: *const AParcel,
     out_parcel: *mut AParcel,
 ) -> Result<(), BinderStatus> {
+    // Reserved transactions are answered from the filesystem-resolved
+    // profile, never from a property: a v1 server must not advertise v4 and
+    // vice versa. Codes 1..169 are identical in every profile.
     if code == TRANSACTION_GET_INTERFACE_VERSION {
         write_ok_status(out_parcel)?;
-        return write_i32(out_parcel, INTERFACE_VERSION);
+        return write_i32(out_parcel, crate::perf_profile::current().version());
     }
     if code == TRANSACTION_GET_INTERFACE_HASH {
         write_ok_status(out_parcel)?;
-        return write_string(out_parcel, INTERFACE_HASH);
+        return write_string(out_parcel, crate::perf_profile::current().hash());
+    }
+
+    // v2-v4 appended transactions are not in the v1 node table. On v1 (and on
+    // any profile where the V4 backend cannot be proven) they must be reported
+    // as unknown transactions, never silently answered with success.
+    if (TXN_SET_WAKE_SEED_THREAD..=TXN_WRITE_MM_PARAMETERS).contains(&code) {
+        if !crate::perf_profile::current().appended_enabled() {
+            return Err(-31); // STATUS_UNKNOWN_TRANSACTION
+        }
+        return run_appended(code, in_parcel, out_parcel);
     }
 
     let plan = match nodes::plan_for(code) {
@@ -258,6 +298,58 @@ fn dispatch(
             write_ok_status(out_parcel)
         }
         Op::Special => unreachable!("specials return above"),
+    }
+}
+
+/// The five appended transactions. Only reached when the profile resolver
+/// selected v4; `dispatch` returns -31 for every other profile.
+fn run_appended(
+    code: TransactionCode,
+    in_parcel: *const AParcel,
+    out: *mut AParcel,
+) -> Result<(), BinderStatus> {
+    let args = read_args(code, in_parcel)?;
+    match code {
+        TXN_SET_WAKE_SEED_THREAD => {
+            let (handle, arg1, arg2) = match args {
+                Args::StrBools(h, b1, b2) => (h, b1, b2),
+                _ => (String::new(), false, false),
+            };
+            let rc = perf_v4::set_wake_seed_thread(&handle, arg1, arg2);
+            write_ok_status(out)?;
+            write_i32(out, rc)
+        }
+        TXN_GET_WAKE_THREADS_AFFINITY_ORDERED => {
+            let (handle, size) = match args {
+                Args::StrInt(h, n) => (h, n),
+                _ => (String::new(), 0),
+            };
+            let info = perf_v4::get_wake_threads_affinity_ordered(&handle, size);
+            write_ok_status(out)?;
+            write_task_wake_info(out, &info)
+        }
+        TXN_SET_EXT_SCHED_PROP => {
+            if let Args::TwoStr(first, second) = args {
+                perf_v4::set_ext_sched_prop(&first, &second)?;
+            }
+            write_ok_status(out)
+        }
+        TXN_READ_MM_PARAMETERS => {
+            let scale = int_of(&args);
+            let value = perf_v4::read_mm_parameters(scale);
+            write_ok_status(out)?;
+            write_string(out, &value)
+        }
+        TXN_WRITE_MM_PARAMETERS => {
+            let (scale, value) = match args {
+                Args::IntStr(n, s) => (n, s),
+                _ => (0, String::new()),
+            };
+            let rc = perf_v4::write_mm_parameters(scale, &value);
+            write_ok_status(out)?;
+            write_i32(out, rc)
+        }
+        _ => Err(-31), // unreachable from dispatch's range check
     }
 }
 
@@ -442,6 +534,7 @@ mod tests {
             Args::IntStrStr(1, "a".into(), "b".into()),
             Args::StrIntArray("a".into(), vec![1]),
             Args::IntArrayInt(vec![1], 2),
+            Args::StrBools("a".into(), true, false),
         ];
         for args in samples {
             let _ = string_of(&args);
@@ -453,5 +546,26 @@ mod tests {
     fn reserved_codes_are_not_in_the_table() {
         assert!(nodes::plan_for(TRANSACTION_GET_INTERFACE_VERSION).is_none());
         assert!(nodes::plan_for(TRANSACTION_GET_INTERFACE_HASH).is_none());
+    }
+
+    #[test]
+    fn appended_codes_are_contiguous_and_outside_the_v1_table() {
+        assert_eq!(TXN_SET_WAKE_SEED_THREAD, 170);
+        assert_eq!(TXN_GET_WAKE_THREADS_AFFINITY_ORDERED, 171);
+        assert_eq!(TXN_SET_EXT_SCHED_PROP, 172);
+        assert_eq!(TXN_READ_MM_PARAMETERS, 173);
+        assert_eq!(TXN_WRITE_MM_PARAMETERS, 174);
+        for code in TXN_SET_WAKE_SEED_THREAD..=TXN_WRITE_MM_PARAMETERS {
+            assert!(nodes::plan_for(code).is_none());
+            assert!(!codes_with_args().contains(&code));
+        }
+    }
+
+    #[test]
+    fn appended_tail_is_closed_and_v1_stays_frozen() {
+        assert!(nodes::plan_for(175).is_none());
+        assert!(!crate::perf_profile::profile_from(Some(1), false).appended_enabled());
+        assert!(!crate::perf_profile::profile_from(None, false).appended_enabled());
+        assert!(crate::perf_profile::profile_from(None, true).appended_enabled());
     }
 }

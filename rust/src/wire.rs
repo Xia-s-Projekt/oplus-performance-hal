@@ -30,6 +30,7 @@ use std::ptr;
 use perf_service::parcelables::{
     OsvelteVersionRet, ProcMemStat, ProcMemStatRet, ProcReqHal, ProcReqItemHal,
 };
+use perf_service::perf_v4::{TaskWakeInfo, ThreadInfo};
 
 #[repr(C)]
 pub struct AIBinder {
@@ -378,6 +379,31 @@ pub fn write_osvelte(out: *mut AParcel, value: &OsvelteVersionRet) -> Result<(),
         write_i32(out, value.status)?;
         write_i32(out, value.major)?;
         write_i32(out, value.minor)
+    })
+}
+
+/// ThreadInfo: the seven ints in the framework's writeToParcel order.
+pub fn write_thread_info(out: *mut AParcel, value: &ThreadInfo) -> Result<(), BinderStatus> {
+    write_parcelable(out, |out| {
+        write_i32(out, value.pid)?;
+        write_i32(out, value.tid)?;
+        write_i32(out, value.source_pid)?;
+        write_i32(out, value.utils)?;
+        write_i32(out, value.nice)?;
+        write_i32(out, value.wake_cnt)?;
+        write_i32(out, value.total_wake_cnt)
+    })
+}
+
+/// TaskWakeInfo: ret, then a typed array of ThreadInfo (count + elements).
+pub fn write_task_wake_info(out: *mut AParcel, value: &TaskWakeInfo) -> Result<(), BinderStatus> {
+    write_parcelable(out, |out| {
+        write_i32(out, value.ret)?;
+        write_i32(out, value.list.len() as i32)?;
+        for item in &value.list {
+            write_thread_info(out, item)?;
+        }
+        Ok(())
     })
 }
 
