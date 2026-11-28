@@ -7,6 +7,7 @@
 //
 // See re/kernel_nodes_equiv.md for the evidence behind every MTK path.
 #include "PerfHal.h"
+#include "debug_log.h"
 #include <android/log.h>
 #include <cstdio>
 #include <cstdlib>
@@ -17,7 +18,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define PLOG(...) __android_log_print(ANDROID_LOG_INFO, "OplusPerfHAL", __VA_ARGS__)
+#define PLOG(...) \
+    do { if (rianixia_debug::debug_enabled()) __android_log_print(ANDROID_LOG_INFO, "OplusPerfHAL", __VA_ARGS__); } while (0)
 
 // A binder reply is limited to ~1 MiB. Some MTK nodes are far larger than the
 // OPlus ones they stand in for (/proc/vmallocinfo is 1.15 MB here), and a

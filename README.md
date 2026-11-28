@@ -86,3 +86,16 @@ ROM_TREE=/path/to/rom bash scripts/stage_vendor.sh
 ```
 
 The script copies the built binary to `vendor/bin/hw/vendor-oplus-hardware-performance-V1-service` under `ROM_TREE`. The existing init rc and VINTF fragment already reference that path. Staging does not build an image, flash a device, or regenerate file-context configuration.
+
+## Debug logging
+
+Verbose logging is off by default in both the C++ and Rust backends. All
+DEBUG/INFO/VERBOSE log calls are gated by `persist.sys.rianixia.debug`; the
+vendor alias `persist.vendor.rianixia.debug` takes precedence when set. `1` or
+`true` enables debug output, unset/`0`/`false` keeps logcat quiet:
+
+    adb shell setprop persist.sys.rianixia.debug 1
+
+Restart the service after changing the property. ERROR/WARN logs for genuine
+failures remain unconditional. AIDL methods (including the `KmallocDebug` /
+`VmallocDebug` diagnostics) are unchanged; only their log output is gated.

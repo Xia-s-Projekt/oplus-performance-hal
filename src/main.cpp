@@ -8,8 +8,10 @@
 #include <android/log.h>
 
 #include "PerfHal.h"
+#include "debug_log.h"
 
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "OplusPerfHAL", __VA_ARGS__)
+#define LOGI(...) \
+    do { if (rianixia_debug::debug_enabled()) __android_log_print(ANDROID_LOG_INFO, "OplusPerfHAL", __VA_ARGS__); } while (0)
 
 static const char* kServiceName = "vendor.oplus.hardware.performance.IPerformance/default";
 
