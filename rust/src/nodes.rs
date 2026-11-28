@@ -10,6 +10,13 @@
 // they can be enumerated, counted and checked against the AIDL surface in
 // tests. `NODE_TABLE` below is the index; `plan_for` is the only way the method
 // bodies reach them.
+//
+// Some inherited method names start with `write` but their plan is `ReadInt` or
+// `Constant`: those are diagnostic query methods, not knob writes. Their OPlus
+// control nodes are absent on MT6893; their fallbacks are diagnostic files and
+// are read, never written. Keeping them as reads avoids writing to a
+// nonexistent or unrelated node. A method becomes `Write`/`WriteInt` only when
+// an equivalent writable node is proven on the target kernel.
 
 /// What a method does to its nodes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

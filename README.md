@@ -19,6 +19,8 @@ The service registers a VINTF-stable binder interface that exposes the platform'
 
 Each method keeps its OPlus node as the primary candidate and walks a list of fallback nodes until one answers. Reads are bounded so a large node dump still fits in a binder reply.
 
+A few inherited method names start with `write` but are diagnostic queries (`Op::ReadInt`/`Op::Constant` in `rust/src/nodes.rs`): their OPlus control nodes are absent on MT6893 and their fallback files are read, never written. They are intentionally not turned into writes unless an equivalent writable node is proven on the target kernel; this avoids writing to a nonexistent or unrelated knob.
+
 ## Repository layout
 
 ```
